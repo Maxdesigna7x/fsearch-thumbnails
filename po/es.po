@@ -2354,23 +2354,17 @@ msgstr "Enviar a la _papelera"
 #~ msgid "Selected Folder and Files"
 #~ msgstr "Seleccionar carpetas y archivos"
 
-msgid "Result view"
-msgstr "Vista de resultados"
-
 msgid "Details"
 msgstr "Detalles"
 
-msgid "Small thumbnails"
-msgstr "Miniaturas pequeñas"
+msgid "Thumbnails"
+msgstr "Miniaturas"
 
-msgid "Medium thumbnails"
-msgstr "Miniaturas medianas"
+msgid "Details. Scroll up for thumbnails."
+msgstr "Detalles. Gira la rueda hacia arriba para ver miniaturas."
 
-msgid "Large thumbnails"
-msgstr "Miniaturas grandes"
-
-msgid "Extra-large thumbnails"
-msgstr "Miniaturas extragrandes"
+msgid "Thumbnails. Scroll to resize."
+msgstr "Miniaturas. Gira la rueda para cambiar el tamaño."
 
 msgid "Thumbnail results"
 msgstr "Resultados en miniaturas"

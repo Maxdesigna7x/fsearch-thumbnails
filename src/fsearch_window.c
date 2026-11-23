@@ -34,6 +34,7 @@
 #include "fsearch_window.h"
 #include "fsearch_window_actions.h"
 #include <glib/gi18n.h>
+#include <math.h>
 
 struct _FsearchApplicationWindow {
     GtkApplicationWindow parent_instance;
@@ -60,7 +61,12 @@ struct _FsearchApplicationWindow {
     GtkWidget *main_result_overlay;
     GtkWidget *main_search_overlay_stack;
     GtkWidget *result_views;
-    GtkComboBoxText *result_view_picker;
+    GtkToggleButton *details_button;
+    GtkToggleButton *thumbnails_button;
+    gint result_zoom_level;
+    gint last_thumbnail_zoom_level;
+    double scroll_delta;
+    guint32 scroll_time;
     FsearchThumbnailView *thumbnail_view;
 
     GtkWidget *statusbar;
@@ -675,16 +681,21 @@ on_listview_key_press_event(GtkWidget *widget, GdkEvent *event, gpointer user_da
     return GDK_EVENT_PROPAGATE;
 }
 
-static const struct {
-    int size;
-    const char *label;
-} result_view_options[] = {
-    {0, N_("Details")},
-    {64, N_("Small thumbnails")},
-    {96, N_("Medium thumbnails")},
-    {144, N_("Large thumbnails")},
-    {208, N_("Extra-large thumbnails")},
+enum { DEFAULT_THUMBNAIL_ZOOM_LEVEL = 3 };
+
+static const gint result_zoom_sizes[] = {
+    0, 64, 80, 96, 120, 144, 176, 208, 240, FSEARCH_MAX_THUMBNAIL_SIZE,
 };
+
+static gint
+find_result_zoom_level(gint size, gint fallback) {
+    for (guint i = 0; i < G_N_ELEMENTS(result_zoom_sizes); i++) {
+        if (result_zoom_sizes[i] == size) {
+            return i;
+        }
+    }
+    return fallback;
+}
 
 static gboolean
 thumbnail_view_is_active(FsearchApplicationWindow *win) {
@@ -692,19 +703,103 @@ thumbnail_view_is_active(FsearchApplicationWindow *win) {
 }
 
 static void
-on_result_view_changed(GtkComboBox *combo, gpointer user_data) {
-    FsearchApplicationWindow *win = user_data;
-    const gint active = gtk_combo_box_get_active(combo);
-    if (active < 0 || active >= G_N_ELEMENTS(result_view_options)) {
+set_result_zoom_level(FsearchApplicationWindow *win, gint level) {
+    if (win->result_zoom_level == level) {
         return;
     }
-    const int size = result_view_options[active].size;
+    win->result_zoom_level = level;
+    const gboolean thumbnails = level > 0;
+    const gint size = result_zoom_sizes[level];
+    const gboolean results_have_focus = gtk_widget_is_focus(fsearch_application_window_get_results_widget(win));
     FsearchConfig *config = fsearch_application_get_config(FSEARCH_APPLICATION_DEFAULT);
     config->result_thumbnail_size = size;
-    if (size) {
+    if (thumbnails) {
+        win->last_thumbnail_zoom_level = level;
+        config->last_result_thumbnail_size = size;
         fsearch_thumbnail_view_set_size(win->thumbnail_view, size);
     }
-    gtk_stack_set_visible_child_name(GTK_STACK(win->result_views), size ? "thumbnails" : "details");
+    gtk_stack_set_visible_child_name(GTK_STACK(win->result_views), thumbnails ? "thumbnails" : "details");
+    gtk_toggle_button_set_active(thumbnails ? win->thumbnails_button : win->details_button, TRUE);
+    if (results_have_focus) {
+        gtk_widget_grab_focus(fsearch_application_window_get_results_widget(win));
+    }
+}
+
+static void
+on_result_view_toggled(GtkToggleButton *button, gpointer user_data) {
+    FsearchApplicationWindow *win = user_data;
+    const gboolean thumbnails = button == win->thumbnails_button;
+    if (gtk_toggle_button_get_active(button) && thumbnails != thumbnail_view_is_active(win)) {
+        win->scroll_delta = 0;
+        set_result_zoom_level(win, thumbnails ? win->last_thumbnail_zoom_level : 0);
+    }
+}
+
+static gboolean
+on_result_scroll(GtkWidget *widget, GdkEventScroll *event, gpointer user_data) {
+    FsearchApplicationWindow *win = user_data;
+    const gboolean scroll_contents = (event->state & GDK_SHIFT_MASK) != 0;
+    double dy = 0;
+    switch (event->direction) {
+    case GDK_SCROLL_UP:
+        dy = -1;
+        break;
+    case GDK_SCROLL_DOWN:
+        dy = 1;
+        break;
+    case GDK_SCROLL_SMOOTH:
+        if (gdk_event_is_scroll_stop_event((GdkEvent *)event)) {
+            win->scroll_delta = 0;
+            return GDK_EVENT_PROPAGATE;
+        }
+        if (scroll_contents && fabs(event->delta_x) > fabs(event->delta_y)) {
+            dy = event->delta_x;
+        }
+        else if (fabs(event->delta_y) >= fabs(event->delta_x)) {
+            dy = event->delta_y;
+        }
+        break;
+    case GDK_SCROLL_LEFT:
+    case GDK_SCROLL_RIGHT:
+        if (scroll_contents) {
+            dy = event->direction == GDK_SCROLL_LEFT ? -1 : 1;
+        }
+        break;
+    }
+    if (dy == 0) {
+        return GDK_EVENT_PROPAGATE;
+    }
+
+    if (scroll_contents) {
+        win->scroll_delta = 0;
+        GtkScrolledWindow *scroller = thumbnail_view_is_active(win)
+            ? fsearch_thumbnail_view_get_scroller(win->thumbnail_view)
+            : GTK_SCROLLED_WINDOW(win->listview_scrolled_window);
+        GtkAdjustment *adjustment = gtk_scrolled_window_get_vadjustment(scroller);
+        const double step = MAX(gtk_adjustment_get_step_increment(adjustment), 40);
+        gtk_adjustment_set_value(adjustment, gtk_adjustment_get_value(adjustment) + dy * step);
+        return GDK_EVENT_STOP;
+    }
+
+    gint levels;
+    if (event->direction == GDK_SCROLL_SMOOTH) {
+        if (event->time - win->scroll_time > 400) {
+            win->scroll_delta = 0;
+        }
+        win->scroll_time = event->time;
+        win->scroll_delta -= dy;
+        levels = (gint)win->scroll_delta;
+        win->scroll_delta -= levels;
+    }
+    else {
+        win->scroll_delta = 0;
+        levels = dy < 0 ? 1 : -1;
+    }
+    if (levels) {
+        const gint last_level = G_N_ELEMENTS(result_zoom_sizes) - 1;
+        set_result_zoom_level(win, CLAMP(win->result_zoom_level + levels, 0, last_level));
+    }
+    return GDK_EVENT_STOP;
 }
 
 static void
@@ -1013,23 +1108,48 @@ fsearch_application_window_init_thumbnail_view(FsearchApplicationWindow *win) {
     gtk_stack_add_named(GTK_STACK(win->result_views), GTK_WIDGET(win->thumbnail_view), "thumbnails");
     gtk_widget_show(GTK_WIDGET(win->thumbnail_view));
 
-    win->result_view_picker = GTK_COMBO_BOX_TEXT(gtk_combo_box_text_new());
-    GtkWidget *picker = GTK_WIDGET(win->result_view_picker);
-    gtk_widget_set_tooltip_text(picker, _("Result view"));
-    atk_object_set_name(gtk_widget_get_accessible(picker), _("Result view"));
-    gtk_widget_set_margin_start(picker, 6);
+    GtkWidget *switcher = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(switcher), GTK_STYLE_CLASS_LINKED);
+    gtk_widget_set_margin_start(switcher, 6);
 
-    guint active = 0;
-    for (guint i = 0; i < G_N_ELEMENTS(result_view_options); i++) {
-        gtk_combo_box_text_append_text(win->result_view_picker, _(result_view_options[i].label));
-        if (config->result_thumbnail_size == result_view_options[i].size) {
-            active = i;
-        }
+    win->details_button = GTK_TOGGLE_BUTTON(gtk_radio_button_new(NULL));
+    win->thumbnails_button = GTK_TOGGLE_BUTTON(gtk_radio_button_new_from_widget(GTK_RADIO_BUTTON(win->details_button)));
+    const struct {
+        GtkToggleButton *button;
+        const char *icon;
+        const char *label;
+        const char *help;
+    } buttons[] = {
+        {win->details_button, "view-list-symbolic", N_("Details"), N_("Details. Scroll up for thumbnails.")},
+        {win->thumbnails_button, "view-grid-symbolic", N_("Thumbnails"), N_("Thumbnails. Scroll to resize.")},
+    };
+    for (guint i = 0; i < G_N_ELEMENTS(buttons); i++) {
+        GtkWidget *button = GTK_WIDGET(buttons[i].button);
+        gtk_toggle_button_set_mode(buttons[i].button, FALSE);
+        gtk_widget_set_focus_on_click(button, FALSE);
+        gtk_widget_set_tooltip_text(button, _(buttons[i].help));
+        atk_object_set_name(gtk_widget_get_accessible(button), _(buttons[i].label));
+        gtk_button_set_always_show_image(GTK_BUTTON(button), TRUE);
+        gtk_button_set_image(GTK_BUTTON(button), gtk_image_new_from_icon_name(buttons[i].icon, GTK_ICON_SIZE_BUTTON));
+        gtk_box_pack_start(GTK_BOX(switcher), button, FALSE, FALSE, 0);
+        g_signal_connect(button, "toggled", G_CALLBACK(on_result_view_toggled), win);
     }
-    gtk_box_pack_end(GTK_BOX(win->search_box), picker, FALSE, FALSE, 0);
-    g_signal_connect(picker, "changed", G_CALLBACK(on_result_view_changed), win);
-    gtk_combo_box_set_active(GTK_COMBO_BOX(picker), active);
-    gtk_widget_show(picker);
+    gtk_box_pack_end(GTK_BOX(win->search_box), switcher, FALSE, FALSE, 0);
+    gtk_widget_show_all(switcher);
+
+    win->last_thumbnail_zoom_level = MAX(1, find_result_zoom_level(config->last_result_thumbnail_size,
+                                                                  DEFAULT_THUMBNAIL_ZOOM_LEVEL));
+    win->result_zoom_level = -1;
+    set_result_zoom_level(win, find_result_zoom_level(config->result_thumbnail_size, 0));
+
+    GtkWidget *list = GTK_WIDGET(win->result_view->list_view);
+    gtk_widget_add_events(GTK_WIDGET(icons), GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK);
+    g_signal_connect(list, "scroll-event", G_CALLBACK(on_result_scroll), win);
+    g_signal_connect(icons, "scroll-event", G_CALLBACK(on_result_scroll), win);
+    g_signal_connect(win->listview_scrolled_window, "scroll-event", G_CALLBACK(on_result_scroll), win);
+    GtkScrolledWindow *grid_scroller = fsearch_thumbnail_view_get_scroller(win->thumbnail_view);
+    g_signal_connect(grid_scroller, "scroll-event", G_CALLBACK(on_result_scroll), win);
+    g_signal_connect(win->main_result_overlay, "scroll-event", G_CALLBACK(on_result_scroll), win);
 }
 
 static void

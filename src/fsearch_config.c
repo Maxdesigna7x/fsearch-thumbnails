@@ -124,6 +124,7 @@ static const FsearchKeyData INTERFACE_SECTION[] = {
     CONF_BOOL(show_search_button, false),
     CONF_BOOL(show_listview_icons, true),
     CONF_INT(result_thumbnail_size, 0),
+    CONF_INT(last_result_thumbnail_size, 96),
     CONF_BOOL(show_path_column, true),
     CONF_BOOL(show_type_column, false),
     CONF_BOOL(show_extension_column, true),

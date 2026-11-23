@@ -1,6 +1,6 @@
 # FSearch con miniaturas
 
-Esta versión se basa en FSearch 0.3.1. El selector de vista junto a la búsqueda permite cambiar entre **Detalles** y cuatro tamaños de miniatura. La cuadrícula usa el mismo índice, consulta y orden que la lista y presenta hasta 120 resultados a la vez. Puedes avanzar o retroceder con los botones al pie de la cuadrícula.
+Esta versión se basa en FSearch 0.3.1. Los iconos junto al buscador alternan entre **Detalles** y **Miniaturas**. Con el puntero sobre los resultados, gira la rueda hacia arriba para aumentar las miniaturas y hacia abajo para reducirlas. Un paso más allá del tamaño mínimo vuelve a Detalles. Para desplazarte por los resultados sin cambiar la vista, usa **Mayús + rueda**, la barra de desplazamiento o el teclado. La cuadrícula usa el mismo índice, consulta y orden que la lista y presenta hasta 120 resultados por página.
 
 En Ubuntu 24.04, instala las dependencias de compilación y ejecuta:
 

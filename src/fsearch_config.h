@@ -90,6 +90,7 @@ struct _FsearchConfig {
     // Columns
     bool show_listview_icons;
     int32_t result_thumbnail_size;
+    int32_t last_result_thumbnail_size;
     bool show_path_column;
     bool show_type_column;
     bool show_extension_column;

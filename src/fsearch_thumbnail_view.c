@@ -20,6 +20,7 @@ enum {
     COLUMN_NAME,
     COLUMN_PATH,
     COLUMN_ICON,
+    COLUMN_PREVIEW,
     COLUMN_PIXBUF,
     COLUMN_PENDING,
     NUM_COLUMNS,
@@ -27,8 +28,8 @@ enum {
 
 typedef struct {
     char *path;
-    gint size;
     GtkTreeRowReference *row;
+    GWeakRef view;
 } ThumbnailRequest;
 
 struct _FsearchThumbnailView {
@@ -64,6 +65,7 @@ G_DEFINE_TYPE(FsearchThumbnailView, fsearch_thumbnail_view, GTK_TYPE_BOX)
 static void
 thumbnail_request_free(ThumbnailRequest *request) {
     gtk_tree_row_reference_free(request->row);
+    g_weak_ref_clear(&request->view);
     g_free(request->path);
     g_free(request);
 }
@@ -93,7 +95,11 @@ load_thumbnail(GTask *task, gpointer source, gpointer task_data, GCancellable *c
     g_autofree char *cached = gnome_desktop_thumbnail_factory_lookup(factory, uri, mtime);
 
     if (cached) {
-        thumbnail = gdk_pixbuf_new_from_file_at_scale(cached, request->size, request->size, TRUE, NULL);
+        thumbnail = gdk_pixbuf_new_from_file_at_scale(cached,
+                                                         FSEARCH_MAX_THUMBNAIL_SIZE,
+                                                         FSEARCH_MAX_THUMBNAIL_SIZE,
+                                                         TRUE,
+                                                         NULL);
     }
     if (!thumbnail && mime_type && !g_cancellable_is_cancelled(cancellable)
         && gnome_desktop_thumbnail_factory_can_thumbnail(factory, uri, mime_type, mtime)) {
@@ -110,8 +116,8 @@ load_thumbnail(GTask *task, gpointer source, gpointer task_data, GCancellable *c
         g_autoptr(GFileInputStream) stream = g_file_read(file, cancellable, NULL);
         if (stream) {
             thumbnail = gdk_pixbuf_new_from_stream_at_scale(G_INPUT_STREAM(stream),
-                                                            request->size,
-                                                            request->size,
+                                                            FSEARCH_MAX_THUMBNAIL_SIZE,
+                                                            FSEARCH_MAX_THUMBNAIL_SIZE,
                                                             TRUE,
                                                             cancellable,
                                                             NULL);
@@ -123,20 +129,21 @@ load_thumbnail(GTask *task, gpointer source, gpointer task_data, GCancellable *c
         }
     }
 
-    if (thumbnail) {
-        const gint width = gdk_pixbuf_get_width(thumbnail);
-        const gint height = gdk_pixbuf_get_height(thumbnail);
-        const gint longest = MAX(width, height);
-        if (longest > request->size) {
-            GdkPixbuf *scaled = gdk_pixbuf_scale_simple(thumbnail,
-                                                       MAX(1, width * request->size / longest),
-                                                       MAX(1, height * request->size / longest),
-                                                       GDK_INTERP_BILINEAR);
-            g_set_object(&thumbnail, scaled);
-            g_object_unref(scaled);
-        }
-    }
     g_task_return_pointer(task, g_steal_pointer(&thumbnail), g_object_unref);
+}
+
+static GdkPixbuf *
+scale_thumbnail(GdkPixbuf *preview, gint size) {
+    const gint width = gdk_pixbuf_get_width(preview);
+    const gint height = gdk_pixbuf_get_height(preview);
+    const gint longest = MAX(width, height);
+    if (longest <= size) {
+        return g_object_ref(preview);
+    }
+    return gdk_pixbuf_scale_simple(preview,
+                                   MAX(1, width * size / longest),
+                                   MAX(1, height * size / longest),
+                                   GDK_INTERP_BILINEAR);
 }
 
 static void
@@ -148,11 +155,16 @@ on_thumbnail_ready(GObject *source, GAsyncResult *result, gpointer user_data) {
     }
 
     ThumbnailRequest *request = g_task_get_task_data(task);
+    g_autoptr(FsearchThumbnailView) self = g_weak_ref_get(&request->view);
+    if (!self) {
+        return;
+    }
     g_autoptr(GtkTreePath) path = gtk_tree_row_reference_get_path(request->row);
     GtkTreeModel *model = gtk_tree_row_reference_get_model(request->row);
     GtkTreeIter iter;
     if (path && gtk_tree_model_get_iter(model, &iter, path)) {
-        gtk_list_store_set(GTK_LIST_STORE(model), &iter, COLUMN_PIXBUF, thumbnail, -1);
+        g_autoptr(GdkPixbuf) scaled = scale_thumbnail(thumbnail, self->size);
+        gtk_list_store_set(GTK_LIST_STORE(model), &iter, COLUMN_PREVIEW, thumbnail, COLUMN_PIXBUF, scaled, -1);
     }
 }
 
@@ -184,7 +196,7 @@ load_visible_thumbnails(gpointer user_data) {
         gtk_list_store_set(self->model, &iter, COLUMN_PENDING, TRUE, -1);
         ThumbnailRequest *request = g_new0(ThumbnailRequest, 1);
         request->path = g_steal_pointer(&path);
-        request->size = self->size;
+        g_weak_ref_init(&request->view, self);
         g_autoptr(GtkTreePath) model_path = gtk_tree_model_get_path(model, &iter);
         request->row = gtk_tree_row_reference_new(model, model_path);
         g_autoptr(GTask) task = g_task_new(self->factory, self->page_cancellable, on_thumbnail_ready, NULL);
@@ -379,7 +391,12 @@ fsearch_thumbnail_view_init(FsearchThumbnailView *self) {
     gtk_orientable_set_orientation(GTK_ORIENTABLE(self), GTK_ORIENTATION_VERTICAL);
     self->dirty = TRUE;
     self->model = gtk_list_store_new(NUM_COLUMNS,
-                                     G_TYPE_STRING, G_TYPE_STRING, G_TYPE_ICON, GDK_TYPE_PIXBUF, G_TYPE_BOOLEAN);
+                                     G_TYPE_STRING,
+                                     G_TYPE_STRING,
+                                     G_TYPE_ICON,
+                                     GDK_TYPE_PIXBUF,
+                                     GDK_TYPE_PIXBUF,
+                                     G_TYPE_BOOLEAN);
 #ifdef HAVE_GNOME_DESKTOP_THUMBNAILS
     self->factory = G_OBJECT(gnome_desktop_thumbnail_factory_new(GNOME_DESKTOP_THUMBNAIL_SIZE_LARGE));
 #endif
@@ -463,12 +480,31 @@ fsearch_thumbnail_view_set_size(FsearchThumbnailView *self, gint size) {
     gtk_icon_view_set_item_width(self->icons, size + 12);
     gtk_cell_renderer_set_fixed_size(self->image_renderer, size, size);
     g_object_set(self->name_renderer, "width", size + 12, "xalign", 0.5f, NULL);
-    refresh_page(self);
+
+    // Reuse decoded previews and let the viewport queue any newly visible items.
+    GtkTreeModel *model = GTK_TREE_MODEL(self->model);
+    GtkTreeIter iter;
+    for (gboolean valid = gtk_tree_model_get_iter_first(model, &iter);
+         valid;
+         valid = gtk_tree_model_iter_next(model, &iter)) {
+        g_autoptr(GdkPixbuf) preview = NULL;
+        gtk_tree_model_get(model, &iter, COLUMN_PREVIEW, &preview, -1);
+        if (preview) {
+            g_autoptr(GdkPixbuf) scaled = scale_thumbnail(preview, size);
+            gtk_list_store_set(self->model, &iter, COLUMN_PIXBUF, scaled, -1);
+        }
+    }
+    schedule_thumbnails(self);
 }
 
 GtkIconView *
 fsearch_thumbnail_view_get_icon_view(FsearchThumbnailView *self) {
     return self->icons;
+}
+
+GtkScrolledWindow *
+fsearch_thumbnail_view_get_scroller(FsearchThumbnailView *self) {
+    return GTK_SCROLLED_WINDOW(self->scroller);
 }
 
 char *

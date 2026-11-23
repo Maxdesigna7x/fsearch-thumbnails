@@ -9,6 +9,8 @@
 
 G_BEGIN_DECLS
 
+#define FSEARCH_MAX_THUMBNAIL_SIZE 256
+
 #define FSEARCH_TYPE_THUMBNAIL_VIEW (fsearch_thumbnail_view_get_type())
 G_DECLARE_FINAL_TYPE(FsearchThumbnailView, fsearch_thumbnail_view, FSEARCH, THUMBNAIL_VIEW, GtkBox)
 
@@ -23,6 +25,9 @@ fsearch_thumbnail_view_set_size(FsearchThumbnailView *self, gint size);
 
 GtkIconView *
 fsearch_thumbnail_view_get_icon_view(FsearchThumbnailView *self);
+
+GtkScrolledWindow *
+fsearch_thumbnail_view_get_scroller(FsearchThumbnailView *self);
 
 char *
 fsearch_thumbnail_view_get_path(FsearchThumbnailView *self, GtkTreePath *item);
