@@ -2360,11 +2360,11 @@ msgstr "Detalles"
 msgid "Thumbnails"
 msgstr "Miniaturas"
 
-msgid "Details. Scroll up for thumbnails."
-msgstr "Detalles. Gira la rueda hacia arriba para ver miniaturas."
+msgid "Details. Use Ctrl + scroll up for thumbnails."
+msgstr "Detalles. Usa Ctrl + rueda hacia arriba para ver miniaturas."
 
-msgid "Thumbnails. Scroll to resize."
-msgstr "Miniaturas. Gira la rueda para cambiar el tamaño."
+msgid "Thumbnails. Use Ctrl + scroll to resize."
+msgstr "Miniaturas. Usa Ctrl + rueda para cambiar el tamaño."
 
 msgid "Thumbnail results"
 msgstr "Resultados en miniaturas"

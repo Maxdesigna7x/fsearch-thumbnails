@@ -738,7 +738,10 @@ on_result_view_toggled(GtkToggleButton *button, gpointer user_data) {
 static gboolean
 on_result_scroll(GtkWidget *widget, GdkEventScroll *event, gpointer user_data) {
     FsearchApplicationWindow *win = user_data;
-    const gboolean scroll_contents = (event->state & GDK_SHIFT_MASK) != 0;
+    if (!(event->state & GDK_CONTROL_MASK)) {
+        win->scroll_delta = 0;
+        return GDK_EVENT_PROPAGATE;
+    }
     double dy = 0;
     switch (event->direction) {
     case GDK_SCROLL_UP:
@@ -752,33 +755,16 @@ on_result_scroll(GtkWidget *widget, GdkEventScroll *event, gpointer user_data) {
             win->scroll_delta = 0;
             return GDK_EVENT_PROPAGATE;
         }
-        if (scroll_contents && fabs(event->delta_x) > fabs(event->delta_y)) {
-            dy = event->delta_x;
-        }
-        else if (fabs(event->delta_y) >= fabs(event->delta_x)) {
+        if (fabs(event->delta_y) >= fabs(event->delta_x)) {
             dy = event->delta_y;
         }
         break;
     case GDK_SCROLL_LEFT:
     case GDK_SCROLL_RIGHT:
-        if (scroll_contents) {
-            dy = event->direction == GDK_SCROLL_LEFT ? -1 : 1;
-        }
-        break;
+        return GDK_EVENT_PROPAGATE;
     }
     if (dy == 0) {
         return GDK_EVENT_PROPAGATE;
-    }
-
-    if (scroll_contents) {
-        win->scroll_delta = 0;
-        GtkScrolledWindow *scroller = thumbnail_view_is_active(win)
-            ? fsearch_thumbnail_view_get_scroller(win->thumbnail_view)
-            : GTK_SCROLLED_WINDOW(win->listview_scrolled_window);
-        GtkAdjustment *adjustment = gtk_scrolled_window_get_vadjustment(scroller);
-        const double step = MAX(gtk_adjustment_get_step_increment(adjustment), 40);
-        gtk_adjustment_set_value(adjustment, gtk_adjustment_get_value(adjustment) + dy * step);
-        return GDK_EVENT_STOP;
     }
 
     gint levels;
@@ -1120,8 +1106,8 @@ fsearch_application_window_init_thumbnail_view(FsearchApplicationWindow *win) {
         const char *label;
         const char *help;
     } buttons[] = {
-        {win->details_button, "view-list-symbolic", N_("Details"), N_("Details. Scroll up for thumbnails.")},
-        {win->thumbnails_button, "view-grid-symbolic", N_("Thumbnails"), N_("Thumbnails. Scroll to resize.")},
+        {win->details_button, "view-list-symbolic", N_("Details"), N_("Details. Use Ctrl + scroll up for thumbnails.")},
+        {win->thumbnails_button, "view-grid-symbolic", N_("Thumbnails"), N_("Thumbnails. Use Ctrl + scroll to resize.")},
     };
     for (guint i = 0; i < G_N_ELEMENTS(buttons); i++) {
         GtkWidget *button = GTK_WIDGET(buttons[i].button);
