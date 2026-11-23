@@ -30,6 +30,7 @@
 #include "fsearch_listview_popup.h"
 #include "fsearch_result_view.h"
 #include "fsearch_statusbar.h"
+#include "fsearch_thumbnail_view.h"
 #include "fsearch_window.h"
 #include "fsearch_window_actions.h"
 #include <glib/gi18n.h>
@@ -58,6 +59,9 @@ struct _FsearchApplicationWindow {
     GtkWidget *main_database_overlay_stack;
     GtkWidget *main_result_overlay;
     GtkWidget *main_search_overlay_stack;
+    GtkWidget *result_views;
+    GtkComboBoxText *result_view_picker;
+    FsearchThumbnailView *thumbnail_view;
 
     GtkWidget *statusbar;
 
@@ -176,6 +180,7 @@ fsearch_window_listview_set_empty(FsearchApplicationWindow *self) {
     g_assert(FSEARCH_IS_APPLICATION_WINDOW(self));
     self->result_view->sort_order = fsearch_list_view_get_sort_order(self->result_view->list_view);
     self->result_view->sort_type = fsearch_list_view_get_sort_type(self->result_view->list_view);
+    fsearch_thumbnail_view_set_results(self->thumbnail_view, self->result_view->view_id, 0, TRUE);
     fsearch_list_view_set_config(self->result_view->list_view,
                                  0,
                                  self->result_view->sort_order,
@@ -232,6 +237,10 @@ on_database_apply_finished(FsearchDatabase *db, gpointer user_data) {
         g_source_remove(win->apply_overlay_timeout_id);
         win->apply_overlay_timeout_id = 0;
     }
+    fsearch_thumbnail_view_set_results(win->thumbnail_view,
+                                       win->result_view->view_id,
+                                       fsearch_list_view_get_num_rows(win->result_view->list_view),
+                                       TRUE);
     if (win->applying_overlay_shown) {
         win->applying_overlay_shown = false;
         // No need to perform a new search here, the results will be updated inplace and we receive a content changed
@@ -473,6 +482,10 @@ apply_search_info(FsearchApplicationWindow *win, FsearchDatabaseSearchInfo *info
                                  win->result_view->sort_order,
                                  win->result_view->sort_type);
     }
+    fsearch_thumbnail_view_set_results(win->thumbnail_view,
+                                       win->result_view->view_id,
+                                       empty_search ? 0 : num_rows,
+                                       reset_view);
     fsearch_window_actions_update(win);
 
     if (empty_search) {
@@ -660,6 +673,65 @@ on_listview_key_press_event(GtkWidget *widget, GdkEvent *event, gpointer user_da
         }
     }
     return GDK_EVENT_PROPAGATE;
+}
+
+static const struct {
+    int size;
+    const char *label;
+} result_view_options[] = {
+    {0, N_("Details")},
+    {64, N_("Small thumbnails")},
+    {96, N_("Medium thumbnails")},
+    {144, N_("Large thumbnails")},
+    {208, N_("Extra-large thumbnails")},
+};
+
+static gboolean
+thumbnail_view_is_active(FsearchApplicationWindow *win) {
+    return gtk_stack_get_visible_child(GTK_STACK(win->result_views)) == GTK_WIDGET(win->thumbnail_view);
+}
+
+static void
+on_result_view_changed(GtkComboBox *combo, gpointer user_data) {
+    FsearchApplicationWindow *win = user_data;
+    const gint active = gtk_combo_box_get_active(combo);
+    if (active < 0 || active >= G_N_ELEMENTS(result_view_options)) {
+        return;
+    }
+    const int size = result_view_options[active].size;
+    FsearchConfig *config = fsearch_application_get_config(FSEARCH_APPLICATION_DEFAULT);
+    config->result_thumbnail_size = size;
+    if (size) {
+        fsearch_thumbnail_view_set_size(win->thumbnail_view, size);
+    }
+    gtk_stack_set_visible_child_name(GTK_STACK(win->result_views), size ? "thumbnails" : "details");
+}
+
+static void
+open_thumbnail(FsearchApplicationWindow *win, GtkTreePath *item, gboolean mouse) {
+    g_autofree char *path = fsearch_thumbnail_view_get_path(win->thumbnail_view, item);
+    if (path) {
+        fsearch_window_action_open_path(win, path, mouse);
+    }
+}
+
+static void
+on_thumbnail_item_activated(GtkIconView *icons, GtkTreePath *item, gpointer user_data) {
+    FsearchApplicationWindow *win = user_data;
+    g_autoptr(GdkEvent) event = gtk_get_current_event();
+    const GdkEventType type = event ? gdk_event_get_event_type(event) : GDK_NOTHING;
+    open_thumbnail(win, item, type == GDK_BUTTON_PRESS || type == GDK_2BUTTON_PRESS || type == GDK_BUTTON_RELEASE);
+}
+
+static void
+on_thumbnail_selection_changed(GtkIconView *icons, gpointer user_data) {
+    FsearchApplicationWindow *win = user_data;
+    GList *items = gtk_icon_view_get_selected_items(icons);
+    guint index;
+    if (items && fsearch_thumbnail_view_get_result_index(win->thumbnail_view, items->data, &index)) {
+        modify_selection(win, FSEARCH_SELECTION_TYPE_SELECT, index, 0);
+    }
+    g_list_free_full(items, (GDestroyNotify)gtk_tree_path_free);
 }
 
 static void
@@ -931,6 +1003,36 @@ fsearch_application_window_init_listview(FsearchApplicationWindow *win) {
 }
 
 static void
+fsearch_application_window_init_thumbnail_view(FsearchApplicationWindow *win) {
+    FsearchConfig *config = fsearch_application_get_config(FSEARCH_APPLICATION_DEFAULT);
+    win->thumbnail_view = fsearch_thumbnail_view_new(win->db);
+    GtkIconView *icons = fsearch_thumbnail_view_get_icon_view(win->thumbnail_view);
+    gtk_icon_view_set_activate_on_single_click(icons, config->single_click_open);
+    g_signal_connect(icons, "item-activated", G_CALLBACK(on_thumbnail_item_activated), win);
+    g_signal_connect(icons, "selection-changed", G_CALLBACK(on_thumbnail_selection_changed), win);
+    gtk_stack_add_named(GTK_STACK(win->result_views), GTK_WIDGET(win->thumbnail_view), "thumbnails");
+    gtk_widget_show(GTK_WIDGET(win->thumbnail_view));
+
+    win->result_view_picker = GTK_COMBO_BOX_TEXT(gtk_combo_box_text_new());
+    GtkWidget *picker = GTK_WIDGET(win->result_view_picker);
+    gtk_widget_set_tooltip_text(picker, _("Result view"));
+    atk_object_set_name(gtk_widget_get_accessible(picker), _("Result view"));
+    gtk_widget_set_margin_start(picker, 6);
+
+    guint active = 0;
+    for (guint i = 0; i < G_N_ELEMENTS(result_view_options); i++) {
+        gtk_combo_box_text_append_text(win->result_view_picker, _(result_view_options[i].label));
+        if (config->result_thumbnail_size == result_view_options[i].size) {
+            active = i;
+        }
+    }
+    gtk_box_pack_end(GTK_BOX(win->search_box), picker, FALSE, FALSE, 0);
+    g_signal_connect(picker, "changed", G_CALLBACK(on_result_view_changed), win);
+    gtk_combo_box_set_active(GTK_COMBO_BOX(picker), active);
+    gtk_widget_show(picker);
+}
+
+static void
 on_database_changed(FsearchDatabase *db2, FsearchDatabaseInfo *info, gpointer user_data) {
     FsearchApplicationWindow *win = (FsearchApplicationWindow *)user_data;
     g_assert(FSEARCH_IS_APPLICATION_WINDOW(win));
@@ -995,6 +1097,7 @@ fsearch_application_window_init(FsearchApplicationWindow *self) {
 
     FsearchApplication *app = FSEARCH_APPLICATION_DEFAULT;
     self->db = fsearch_application_get_db(app);
+    fsearch_application_window_init_thumbnail_view(self);
     g_signal_connect_object(self->db, "search-started", G_CALLBACK(on_search_started), self, G_CONNECT_AFTER);
     g_signal_connect_object(self->db, "search-finished", G_CALLBACK(on_search_finished), self, G_CONNECT_AFTER);
     g_signal_connect_object(self->db, "sort-started", G_CALLBACK(on_sort_started), self, G_CONNECT_AFTER);
@@ -1031,6 +1134,15 @@ on_search_entry_key_press_event(GtkWidget *widget, GdkEvent *event, gpointer use
     guint keyval;
     gdk_event_get_keyval(event, &keyval);
     if (keyval == GDK_KEY_Down) {
+        if (thumbnail_view_is_active(win)) {
+            GtkIconView *icons = fsearch_thumbnail_view_get_icon_view(win->thumbnail_view);
+            gtk_widget_grab_focus(GTK_WIDGET(icons));
+            if (!gtk_icon_view_get_cursor(icons, NULL, NULL)) {
+                g_autoptr(GtkTreePath) first = gtk_tree_path_new_from_indices(0, -1);
+                gtk_icon_view_set_cursor(icons, first, NULL, FALSE);
+            }
+            return TRUE;
+        }
         const gint cursor_idx = fsearch_list_view_get_cursor(win->result_view->list_view);
         gtk_widget_grab_focus(GTK_WIDGET(win->result_view->list_view));
         fsearch_list_view_set_cursor(win->result_view->list_view, cursor_idx);
@@ -1046,6 +1158,16 @@ on_search_entry_activate(GtkButton *widget, gpointer user_data) {
 
     FsearchConfig *config = fsearch_application_get_config(FSEARCH_APPLICATION_DEFAULT);
     if (config->search_as_you_type) {
+        if (thumbnail_view_is_active(win)) {
+            GtkIconView *icons = fsearch_thumbnail_view_get_icon_view(win->thumbnail_view);
+            g_autoptr(GtkTreePath) item = NULL;
+            if (!gtk_icon_view_get_cursor(icons, &item, NULL)) {
+                item = gtk_tree_path_new_from_indices(0, -1);
+            }
+            open_thumbnail(win, item, FALSE);
+            gtk_widget_grab_focus(GTK_WIDGET(icons));
+            return;
+        }
         // select the first entry in the result list if the selection is empty
         fsearch_window_actions_update(win);
         GActionGroup *group = G_ACTION_GROUP(win);
@@ -1079,6 +1201,7 @@ fsearch_application_window_class_init(FsearchApplicationWindowClass *klass) {
     gtk_widget_class_bind_template_child(widget_class, FsearchApplicationWindow, filter_revealer);
     gtk_widget_class_bind_template_child(widget_class, FsearchApplicationWindow, headerbar_box);
     gtk_widget_class_bind_template_child(widget_class, FsearchApplicationWindow, listview_scrolled_window);
+    gtk_widget_class_bind_template_child(widget_class, FsearchApplicationWindow, result_views);
     gtk_widget_class_bind_template_child(widget_class, FsearchApplicationWindow, main_box);
     gtk_widget_class_bind_template_child(widget_class, FsearchApplicationWindow, main_stack);
     gtk_widget_class_bind_template_child(widget_class, FsearchApplicationWindow, main_result_overlay);
@@ -1373,6 +1496,8 @@ fsearch_application_window_update_listview_config(FsearchApplicationWindow *win)
     FsearchConfig *config = fsearch_application_get_config(FSEARCH_APPLICATION_DEFAULT);
     fsearch_list_view_set_single_click_activate(win->result_view->list_view, config->single_click_open);
     gtk_widget_set_has_tooltip(GTK_WIDGET(win->result_view->list_view), config->enable_list_tooltips);
+    GtkIconView *icons = fsearch_thumbnail_view_get_icon_view(win->thumbnail_view);
+    gtk_icon_view_set_activate_on_single_click(icons, config->single_click_open);
 
     redraw_listview(win);
 }
@@ -1394,4 +1519,11 @@ FsearchApplicationWindow *
 fsearch_application_window_new(FsearchApplication *app) {
     g_assert(FSEARCH_IS_APPLICATION(app));
     return g_object_new(FSEARCH_APPLICATION_WINDOW_TYPE, "application", app, NULL);
+}
+GtkWidget *
+fsearch_application_window_get_results_widget(FsearchApplicationWindow *self) {
+    if (thumbnail_view_is_active(self)) {
+        return GTK_WIDGET(fsearch_thumbnail_view_get_icon_view(self->thumbnail_view));
+    }
+    return GTK_WIDGET(self->result_view->list_view);
 }

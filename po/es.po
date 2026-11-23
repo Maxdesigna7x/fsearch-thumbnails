@@ -2353,3 +2353,34 @@ msgstr "Enviar a la _papelera"
 
 #~ msgid "Selected Folder and Files"
 #~ msgstr "Seleccionar carpetas y archivos"
+
+msgid "Result view"
+msgstr "Vista de resultados"
+
+msgid "Details"
+msgstr "Detalles"
+
+msgid "Small thumbnails"
+msgstr "Miniaturas pequeñas"
+
+msgid "Medium thumbnails"
+msgstr "Miniaturas medianas"
+
+msgid "Large thumbnails"
+msgstr "Miniaturas grandes"
+
+msgid "Extra-large thumbnails"
+msgstr "Miniaturas extragrandes"
+
+msgid "Thumbnail results"
+msgstr "Resultados en miniaturas"
+
+msgid "Previous results"
+msgstr "Resultados anteriores"
+
+msgid "Next results"
+msgstr "Resultados siguientes"
+
+#, c-format
+msgid "%u–%u of %u"
+msgstr "%u–%u de %u"

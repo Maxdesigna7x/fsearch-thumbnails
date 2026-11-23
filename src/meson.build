@@ -59,6 +59,7 @@ libfsearch_sources = [
     'fsearch_statusbar.c',
     'fsearch_string_utils.c',
     'fsearch_time_utils.c',
+    'fsearch_thumbnail_view.c',
     'fsearch_ui_utils.c',
     'fsearch_utf.c',
     'fsearch_window.c',
@@ -81,6 +82,12 @@ fsearch_deps = [
     dependency('libpcre2-8', version: '>= 10.21'),
     dependency('icu-uc', version: '>= 4.4'),
 ]
+
+thumbnail_dep = dependency('gnome-desktop-3.0', version: '>= 43', required: false)
+if thumbnail_dep.found()
+    fsearch_deps += thumbnail_dep
+endif
+config_h.set('HAVE_GNOME_DESKTOP_THUMBNAILS', thumbnail_dep.found())
 
 fsearch_enums_headers = [
     'fsearch_result.h'

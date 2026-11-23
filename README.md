@@ -1,3 +1,23 @@
+# FSearch con miniaturas
+
+Esta versión se basa en FSearch 0.3.1. El selector de vista junto a la búsqueda permite cambiar entre **Detalles** y cuatro tamaños de miniatura. La cuadrícula usa el mismo índice, consulta y orden que la lista y presenta hasta 120 resultados a la vez. Puedes avanzar o retroceder con los botones al pie de la cuadrícula.
+
+En Ubuntu 24.04, instala las dependencias de compilación y ejecuta:
+
+```sh
+sudo apt install build-essential meson ninja-build pkg-config gettext itstool libxml2-utils libgtk-3-dev libgnome-desktop-3-dev libpcre2-dev libicu-dev
+meson setup build --prefix="$HOME/.local"
+meson compile -C build
+meson test -C build --print-errorlogs
+meson install -C build
+```
+
+Cierra la instancia anterior antes de abrir esta versión. La aplicación conserva su identificador y utiliza la configuración y el índice existentes. Si el sistema sigue abriendo la versión anterior, ejecuta `~/.local/bin/fsearch`.
+
+Con GNOME Desktop 43 o posterior, la cuadrícula usa los generadores de miniaturas instalados en el sistema, por ejemplo, los de PDF y vídeo. Sin esa biblioteca, sigue mostrando las miniaturas de imagen que pueda decodificar GdkPixbuf.
+
+## Proyecto original
+
 ![Build Status](https://github.com/cboxdoerfer/fsearch/actions/workflows/build_test.yml/badge.svg)
 [![Translation status](https://hosted.weblate.org/widgets/fsearch/-/svg-badge.svg)](https://hosted.weblate.org/engage/fsearch/?utm_source=widget)
 

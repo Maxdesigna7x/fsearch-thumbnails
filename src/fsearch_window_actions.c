@@ -544,6 +544,33 @@ has_folder_open_cmd(FsearchConfig *config) {
     return config->folder_open_cmd && !fsearch_string_is_empty(config->folder_open_cmd);
 }
 
+static void
+launch_paths(FsearchApplicationWindow *win, GList *paths, bool triggered_with_mouse) {
+    if (!paths) {
+        return;
+    }
+    FsearchConfig *config = fsearch_application_get_config(FSEARCH_APPLICATION_DEFAULT);
+    GdkDisplay *display = gtk_widget_get_display(GTK_WIDGET(win));
+    g_autoptr(GdkAppLaunchContext) launch_context = gdk_display_get_app_launch_context(display);
+
+    FsearchOpenPathContext *open_ctx = g_new0(FsearchOpenPathContext, 1);
+    open_ctx->win_id = gtk_application_window_get_id(GTK_APPLICATION_WINDOW(win));
+    open_ctx->triggered_with_mouse = triggered_with_mouse;
+    open_ctx->show_dialog_failed_opening = config->show_dialog_failed_opening;
+
+    fsearch_file_utils_open_path_list(paths,
+                                      config->launch_desktop_files,
+                                      G_APP_LAUNCH_CONTEXT(launch_context),
+                                      open_path_list_callback,
+                                      open_ctx);
+}
+
+void
+fsearch_window_action_open_path(FsearchApplicationWindow *win, const char *path, bool triggered_with_mouse) {
+    GList single_path = {.data = (gpointer)path};
+    launch_paths(win, &single_path, triggered_with_mouse);
+}
+
 void
 fsearch_window_action_open_generic(FsearchApplicationWindow *win, bool open_parent_folder, bool triggered_with_mouse) {
     const guint selected_rows = fsearch_application_window_get_num_selected(win);
@@ -588,19 +615,7 @@ fsearch_window_action_open_generic(FsearchApplicationWindow *win, bool open_pare
         fsearch_window_action_dbus_open_folder(win);
     }
     else {
-        GdkDisplay *display = gtk_widget_get_display(GTK_WIDGET(win));
-        g_autoptr(GdkAppLaunchContext) launch_context = gdk_display_get_app_launch_context(display);
-
-        FsearchOpenPathContext *open_ctx = g_new0(FsearchOpenPathContext, 1);
-        open_ctx->win_id = gtk_application_window_get_id(GTK_APPLICATION_WINDOW(win));
-        open_ctx->triggered_with_mouse = triggered_with_mouse;
-        open_ctx->show_dialog_failed_opening = config->show_dialog_failed_opening;
-
-        fsearch_file_utils_open_path_list(paths,
-                                          config->launch_desktop_files,
-                                          G_APP_LAUNCH_CONTEXT(launch_context),
-                                          open_path_list_callback,
-                                          open_ctx);
+        launch_paths(win, paths, triggered_with_mouse);
     }
 
     g_list_free_full(paths, g_free);
@@ -704,7 +719,7 @@ fsearch_window_action_toggle_focus(GSimpleAction *action, GVariant *variant, gpo
     FsearchApplicationWindow *self = user_data;
     GtkWidget *widget = GTK_WIDGET(fsearch_application_window_get_search_entry(self));
     if (gtk_widget_is_focus(widget)) {
-        widget = GTK_WIDGET(fsearch_application_window_get_listview(self));
+        widget = fsearch_application_window_get_results_widget(self);
     }
     gtk_widget_grab_focus(widget);
 }

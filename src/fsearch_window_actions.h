@@ -28,3 +28,6 @@ fsearch_window_actions_update(FsearchApplicationWindow *self);
 
 void
 fsearch_window_action_open_generic(FsearchApplicationWindow *win, bool open_parent_folder, bool triggered_with_mouse);
+
+void
+fsearch_window_action_open_path(FsearchApplicationWindow *win, const char *path, bool triggered_with_mouse);

@@ -110,3 +110,6 @@ fsearch_application_window_selection_for_each(FsearchApplicationWindow *self,
 void
 fsearch_application_window_toggle_app_menu(FsearchApplicationWindow *self);
 G_END_DECLS
+
+GtkWidget *
+fsearch_application_window_get_results_widget(FsearchApplicationWindow *self);
